@@ -1,0 +1,6 @@
+backtest
+data
+logs
+test_*.py
+__pycache__
+.env
