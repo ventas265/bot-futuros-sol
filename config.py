@@ -44,4 +44,4 @@ COMISION=0.0005    # taker futuros, nivel regular
 DESLIZAMIENTO=0.0003
 
 DIR=os.path.dirname(os.path.abspath(__file__))
-LOGS=_s("BOT_LOGS",os.path.join(DIR,"logs"))
+LOGS=_s("BOT_LOGS","/tmp/bot_logs" if os.environ.get("VERCEL") else os.path.join(DIR,"logs"))   # en Vercel solo /tmp es escribible (y efimero)

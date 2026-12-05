@@ -1,6 +1,6 @@
 """Brokers de futuros: PapelFuturos (simulado con las mismas reglas del backtest) y RealFuturos (Binance USDT-M)."""
 import json, os, math, time, calendar
-import config as C, fapi
+import config as C, fapi, almacen
 from fapi import redondea_paso, a_cadena
 
 TF_MS=lambda: C.TF_MIN*60000
@@ -11,11 +11,19 @@ class PapelFuturos:
     modo="papel"
     def __init__(self,capital=30.0,archivo=None,persistir=True):
         self.archivo=archivo or os.path.join(C.LOGS,"estado_papel.json"); self.persistir=persistir
-        if persistir: os.makedirs(os.path.dirname(self.archivo),exist_ok=True)
-        if persistir and os.path.exists(self.archivo): self.e=json.load(open(self.archivo))
-        else: self.e=dict(wallet=capital,pos={},ultima_t={},hoy={"fecha":"","pnl":0.0,"ops":0})
+        self.almacen=almacen.crear() if persistir else None      # Vercel Blob si hay BLOB_READ_WRITE_TOKEN; si no, archivo local
+        e=None
+        if self.almacen: e=self.almacen.cargar()
+        elif persistir:
+            os.makedirs(os.path.dirname(self.archivo),exist_ok=True)
+            if os.path.exists(self.archivo): e=json.load(open(self.archivo))
+        self.e=e or dict(wallet=capital,pos={},ultima_t={},hoy={"fecha":"","pnl":0.0,"ops":0})
     def guardar(self):
-        if self.persistir: json.dump(self.e,open(self.archivo,"w"),indent=1)
+        if not self.persistir: return
+        if self.almacen: self.almacen.guardar(self.e)
+        else: json.dump(self.e,open(self.archivo,"w"),indent=1)
+    def _hist(self,**k):
+        h=self.e.setdefault("hist",[]); h.append(k); del h[:-200]      # ultimas 200 operaciones, para ver el papel sin logs
     def wallet(self): return self.e["wallet"]
     def equity(self,precios):
         return self.e["wallet"]+sum(p["lado"]*p["qty"]*(precios[s]-p["entrada"]) for s,p in self.e["pos"].items() if s in precios)
@@ -32,6 +40,7 @@ class PapelFuturos:
     def abrir(self,s,lado,qty,precio,sl_d,tp_d,info,ts_ms,L):
         ent=precio*(1+lado*C.DESLIZAMIENTO); sl_px=ent-lado*sl_d; tp_px=ent+lado*tp_d; fee=qty*ent*C.COMISION; margen=qty*ent/L
         self.e["wallet"]-=fee; self.e["hoy"]["pnl"]-=fee; self.e["hoy"]["ops"]+=1
+        self._hist(accion="ENTRADA",s=s,lado=lado,qty=qty,precio=round(ent,4),sl=round(sl_px,4),tp=round(tp_px,4),ts=ts_ms)
         tf=TF_MS(); self.e.setdefault("ent_barra",{})[s]=ts_ms//tf*tf; self.e["pos"][s]=dict(lado=lado,qty=qty,entrada=ent,sl=sl_px,tp=tp_px,margen=margen,L=L,barra=ts_ms//tf*tf)
         # las ultimas velas cerradas se revisan desde la barra de entrada
         self.e["ultima_t"][s]=ts_ms//tf*tf-tf
@@ -42,6 +51,7 @@ class PapelFuturos:
         else:
             fee=p["qty"]*px*C.COMISION; pnl=p["lado"]*p["qty"]*(px-p["entrada"])-fee-p["lado"]*fondeo*p["qty"]*p["entrada"]
         self.e["wallet"]+=pnl; self.e["hoy"]["pnl"]+=pnl
+        self._hist(accion="SALIDA",s=s,motivo=motivo,precio=round(px,4),pnl=round(pnl,4),wallet=round(self.e["wallet"],4))
         return dict(motivo=motivo,precio=px,pnl=pnl,comision=fee,qty=p["qty"],lado=p["lado"],notional=p["qty"]*px)
     def procesar(self,s,velas,info,ahora_ms,fondeo_fn=None):
         """Revisa SL/TP/liquidacion/tiempo con las velas cerradas nuevas (mismo orden y peor caso que el backtest)."""
