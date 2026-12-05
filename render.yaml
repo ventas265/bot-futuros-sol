@@ -1,0 +1,47 @@
+# Blueprint de Render. No se despliega solo: hay que crear el servicio desde el panel.
+services:
+  - type: web
+    name: bot-futuros-sol
+    runtime: docker
+    plan: free            # 750 h/mes; se duerme tras 15 min sin trafico: el cron externo lo despierta
+    region: frankfurt     # fuera de EE. UU. (Binance responde 451 a IPs de EE. UU.)
+    healthCheckPath: /salud
+    envVars:
+      - key: BOT_MODO
+        value: papel
+      - key: BOT_ESTRATEGIA
+        value: ruptura
+      - key: BOT_PARAMS
+        value: '{"N":55,"ksl":2.0,"ktp":8.0,"vmin":0.0,"tend":1}'
+      - key: BOT_SIMBOLOS
+        value: SOLUSDT
+      - key: BOT_TF_MIN
+        value: "240"
+      - key: BOT_TMAX
+        value: "200"
+      - key: BOT_LADOS
+        value: ambos
+      - key: BOT_L
+        value: "2"
+      - key: BOT_CAPITAL_MAX
+        value: "40"
+      - key: BOT_NOCIONAL_MAX
+        value: "400"
+      - key: BOT_PARADA_EQUITY
+        value: "20"
+      - key: BOT_PERDIDA_DIA_MAX
+        value: "6"
+      - key: BOT_MAX_OPS_DIA
+        value: "6"
+      - key: BOT_TOKEN
+        sync: false       # se pega a mano en el panel, nunca en el repositorio
+      - key: BINANCE_API_KEY
+        sync: false       # solo para modo real; se pega a mano en el panel
+      - key: BINANCE_API_SECRET
+        sync: false
+      - key: BOT_CONFIRMO_REAL
+        sync: false
+      - key: BOT_ACEPTO_PERDIDA_TOTAL
+        sync: false
+      - key: BOT_ACEPTO_SIN_EDGE
+        sync: false
