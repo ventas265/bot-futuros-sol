@@ -1,0 +1,15 @@
+__pycache__
+*.pyc
+.env
+.git
+.gitignore
+logs
+data
+*.pkl
+*.csv
+backtest
+test_*.py
+README.md
+render.yaml
+.env.example
+bot_futuros_secretos
