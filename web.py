@@ -4,7 +4,7 @@ import os, sys, io, json, hmac, contextlib, datetime as dt
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-import config as C, fapi, bot, almacen
+import config as C, fapi, bot, almacen, realweb
 from brokers import PapelFuturos, RealFuturos
 
 def token_valido(handler):
@@ -24,13 +24,26 @@ class FuenteTrazada(bot.Fuente):
         p=super().precio(s); self.traza["precio_fapi"]=p; return p
 
 def pasada():
-    if C.MODO=="real": raise RuntimeError("Esta version web solo corre en modo papel (BOT_MODO=papel).")
-    fuente=FuenteTrazada(); broker=PapelFuturos(); buf=io.StringIO()
-    with contextlib.redirect_stdout(buf): bot.ejecutar(broker,fuente)
-    t=fuente.traza
-    cab=(f"PASADA PAPEL OK | fuente={C.URL_FAPI.split('//')[1]} (HTTP 200, sin 451) | region={os.environ.get('VERCEL_REGION','?')} | simbolo={','.join(C.SIMBOLOS)} {C.TF_MIN}m L={C.APALANCAMIENTO}x\n"
-         f"velas leidas={t.get('velas')} ultima vela cerrada={t.get('ultima_cerrada_utc')} UTC | precio fapi={t.get('precio_fapi')} | estado={'Vercel Blob' if broker.almacen else 'archivo local (efimero)'} | capital papel={broker.e['wallet']:.2f} USDT | posiciones={len(broker.e['pos'])}\n")
-    return 200,cab+buf.getvalue()[-1200:]
+    """Una pasada por llamada, siempre bajo candado (Blob con caducidad): dos pasadas simultaneas no operan a la vez."""
+    if C.MODO=="real":
+        if not (C.API_KEY and C.API_SECRET): raise RuntimeError("BOT_MODO=real pero faltan BINANCE_API_KEY y BINANCE_API_SECRET")
+        return realweb.pasada_real(FuenteTrazada())
+    cand=almacen.Candado("papel")
+    if not cand.adquirir(): return 429,"PASADA OMITIDA: hay otra pasada de papel en curso (candado activo, caduca a los 75 s)."
+    try:
+        fuente=FuenteTrazada(); broker=PapelFuturos(); buf=io.StringIO()
+        with contextlib.redirect_stdout(buf): bot.ejecutar(broker,fuente)
+        t=fuente.traza
+        cab=(f"PASADA PAPEL OK | fuente={C.URL_FAPI.split('//')[1]} (HTTP 200, sin 451) | region={os.environ.get('VERCEL_REGION','?')} | simbolo={','.join(C.SIMBOLOS)} {C.TF_MIN}m L={C.APALANCAMIENTO}x\n"
+             f"velas leidas={t.get('velas')} ultima vela cerrada={t.get('ultima_cerrada_utc')} UTC | precio fapi={t.get('precio_fapi')} | estado={'Vercel Blob' if broker.almacen else 'archivo local (efimero)'} | capital papel={broker.e['wallet']:.2f} USDT | posiciones={len(broker.e['pos'])}\n")
+        return 200,cab+buf.getvalue()[-1200:]
+    finally: cand.liberar()
+
+def limpiar(txt):
+    """Nunca devolver claves aunque aparezcan dentro de un mensaje de error."""
+    for v in (C.API_KEY,C.API_SECRET,os.environ.get("BOT_TOKEN","")):
+        if v and len(v)>=8: txt=txt.replace(v,"[oculto]")
+    return txt
 
 class H(BaseHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -39,14 +52,18 @@ class H(BaseHTTPRequestHandler):
     def servir(self): raise NotImplementedError
     def do_GET(self):
         try: self.servir()
-        except fapi.BloqueoRegion as e: self._r(451,"BLOQUEO DE REGION: Binance respondio 451 desde esta region ("+os.environ.get("VERCEL_REGION","?")+"). No se usa VPN ni proxy ni espejo. "+str(e)[:120])
-        except Exception as e: print("ERROR",repr(e)[:300],file=sys.stderr); self._r(500,"error: "+repr(e)[:300])
+        except fapi.BloqueoRegion as e: self._r(451,"BLOQUEO DE REGION: Binance respondio 451 desde esta region ("+os.environ.get("VERCEL_REGION","?")+"). No se usa VPN ni proxy ni espejo. "+limpiar(str(e))[:120])
+        except Exception as e: m=limpiar(repr(e))[:300]; print("ERROR",m,file=sys.stderr); self._r(500,"error: "+m)
 
 def salud(h):
     h._r(200,f"ok modo={C.MODO} region={os.environ.get('VERCEL_REGION','local')} estado={'blob' if almacen.crear() else 'archivo'}")
 def run(h):
     if not token_valido(h): return h._r(403,"prohibido")
-    code,txt=pasada(); h._r(code,txt)
+    code,txt=pasada(); h._r(code,limpiar(txt))
 def estado(h):
     if not token_valido(h): return h._r(403,"prohibido")
-    e=PapelFuturos().e; e=dict(e); e["hist"]=e.get("hist",[])[-20:]; h._r(200,json.dumps(e,indent=1),"application/json")
+    e=(almacen.crear_real(C.LOGS).cargar() or {}) if C.MODO=="real" else PapelFuturos().e
+    e=dict(e); e["hist"]=e.get("hist",[])[-20:]; h._r(200,json.dumps(e,indent=1),"application/json")
+def verificar(h):
+    if not token_valido(h): return h._r(403,"prohibido")
+    code,txt=realweb.verificar(); h._r(code,limpiar(txt))

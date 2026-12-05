@@ -85,5 +85,8 @@ class Cuenta:
         """tipo: STOP_MARKET o TAKE_PROFIT_MARKET. reduceOnly con quantity (closePosition no se combina con reduceOnly)."""
         assert tipo in("STOP_MARKET","TAKE_PROFIT_MARKET")
         return self._req("POST","/fapi/v1/algoOrder",dict(algoType="CONDITIONAL",symbol=s,side=lado,type=tipo,triggerPrice=trigger,quantity=qty,reduceOnly="true",workingType="CONTRACT_PRICE",priceProtect="FALSE",clientAlgoId=cid))
+    def config_simbolo(self,s):
+        """Solo lectura: marginType y leverage vigentes del simbolo (GET /fapi/v1/symbolConfig)."""
+        r=self._req("GET","/fapi/v1/symbolConfig",dict(symbol=s)); return r[0] if isinstance(r,list) and r else {}
     def cancelar_algo(self,algo_id): return self._req("DELETE","/fapi/v1/algoOrder",dict(algoId=algo_id))
     def ingresos(self,desde_ms): return self._req("GET","/fapi/v1/income",dict(startTime=desde_ms,limit=1000))
